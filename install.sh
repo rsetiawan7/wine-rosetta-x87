@@ -10,7 +10,7 @@
 #   ./install.sh --cache-dir ~/Downloads/wine-cache   # reuse already-downloaded archives
 #
 # Everything lands in $INSTALL_DIR. Nothing outside it is modified except the Steam
-# compatibility tool directory and (optionally) a desktop shortcut.
+# compatibility tool directory.
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
