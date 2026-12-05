@@ -1,0 +1,13 @@
+"compatibilitytools"
+{
+  "compat_tools"
+  {
+    "wine-rosetta-x87-11.6"
+    {
+      "install_path" "."
+      "display_name" "Wine 11.6 + Rosetta x87 (DXVK/Metal)"
+      "from_oslist" "windows"
+      "to_oslist" "macos"
+    }
+  }
+}

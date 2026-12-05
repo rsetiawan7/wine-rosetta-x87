@@ -1,0 +1,56 @@
+#!/bin/sh
+# Run any Windows program with the Rosetta x87 JIT enabled.
+#
+#   winex87 game.exe [args...]
+#   WINEPREFIX=/path/to/pfx winex87 game.exe
+#   WINEX87_DXVK=0 winex87 game.exe        # keep wine's own d3d9 instead of DXVK
+#   MTL_HUD_ENABLED=1 winex87 game.exe     # show the Metal performance HUD
+#
+# Plain `wine` from the same tree works too, just without the x87 JIT.
+set -eu
+
+here="$(cd "$(dirname "$0")" && pwd)"
+wine="$here/Wine Staging.app/Contents/Resources/wine/bin/wine"
+loader="$here/rx87/runtime_loader"
+
+if [ ! -x "$wine" ]; then
+    echo "winex87: missing wine at $wine (rerun install.sh)" >&2
+    exit 1
+fi
+if [ "$#" -lt 1 ]; then
+    echo "usage: winex87 <program.exe> [args...]" >&2
+    exit 2
+fi
+
+export WINEPREFIX="${WINEPREFIX:-$here/prefix}"
+
+if [ ! -f "$WINEPREFIX/system.reg" ]; then
+    echo "winex87: initialising prefix $WINEPREFIX" >&2
+    "$here/Wine Staging.app/Contents/Resources/wine/bin/wineboot" -i >/dev/null 2>&1 || true
+fi
+
+# The x87 JIT. This wine's ntdll.so honours ROSETTA_X87_PATH and re-executes every process
+# under runtime_loader, which is why children get the JIT too.
+export ROSETTA_X87_PATH="$loader"
+export WINE_DISABLE_NX_COMPAT=1
+export WINEDEBUG="${WINEDEBUG:--all}"
+
+# DXVK, unless asked to leave it alone.
+if [ "${WINEX87_DXVK:-1}" = 1 ]; then
+    for pair in syswow64:x32 system32:x64; do
+        dir="$WINEPREFIX/drive_c/windows/${pair%%:*}"
+        payload="$here/dxvk/${pair##*:}/d3d9.dll"
+        if [ -d "$dir" ] && [ -f "$payload" ]; then
+            if [ ! -f "$dir/d3d9.dll.winebackup" ] && [ -f "$dir/d3d9.dll" ]; then
+                cp -p "$dir/d3d9.dll" "$dir/d3d9.dll.winebackup" 2>/dev/null || true
+            fi
+            cp -p "$payload" "$dir/d3d9.dll" 2>/dev/null || true
+        fi
+    done
+    export WINEDLLOVERRIDES="d3d9=n${WINEDLLOVERRIDES:+;$WINEDLLOVERRIDES}"
+fi
+
+# MoltenVK ships inside this wine tree; no Vulkan ICD needs installing.
+export MVK_CONFIG_SYNCHRONOUS_QUEUE_SUBMITS="${MVK_CONFIG_SYNCHRONOUS_QUEUE_SUBMITS:-1}"
+
+exec "$wine" "$@"

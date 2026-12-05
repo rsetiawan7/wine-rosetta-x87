@@ -1,0 +1,129 @@
+#!/bin/sh
+# Steam compatibility tool: Wine 11.6 staging + ROSETTA_X87_PATH + DXVK on MoltenVK.
+#
+# Steam calls this with a verb and a command:
+#
+#   run getcompatpath <appid>          -> print the per-app prefix directory
+#   run waitforexitandrun <exe> [args] -> run the game, block until it exits
+#
+# The one thing that makes this tool special is ROSETTA_X87_PATH. Wine 11.6's ntdll.so
+# honours it and re-executes every wine process under the x87 JIT loader, so a game that
+# Steam launches as a child process gets the JIT too. In Wine 11.16 and later the variable
+# was removed and does nothing.
+#
+# @WINEX87_HOME@ is replaced by install.sh with the real install path.
+set -eu
+
+verb="${1:-}"
+if [ "$#" -gt 0 ]; then
+    shift
+fi
+
+case "$verb" in
+    getcompatpath)
+        if [ -n "${STEAM_COMPAT_DATA_PATH:-}" ]; then
+            printf '%s\n' "$STEAM_COMPAT_DATA_PATH"
+        fi
+        exit 0
+        ;;
+esac
+
+winex87_home="${WINEX87_HOME:-@WINEX87_HOME@}"
+wine="$winex87_home/Wine Staging.app/Contents/Resources/wine/bin/wine"
+loader="$winex87_home/rx87/runtime_loader"
+
+if [ ! -x "$wine" ]; then
+    echo "winex87: missing wine at $wine (rerun install.sh)" >&2
+    exit 1
+fi
+
+# Steam gives every compatibility tool its own prefix, one per app id.
+if [ -n "${STEAM_COMPAT_DATA_PATH:-}" ]; then
+    export WINEPREFIX="$STEAM_COMPAT_DATA_PATH/pfx"
+fi
+
+# --- DXVK staging ---------------------------------------------------------------------
+# DXVK must exist inside the prefix Steam made for this app. The WINEDLLOVERRIDES below ask
+# for the *native* d3d9; if no native copy is present Wine fails the delay-load and the game
+# dies before it draws a frame with:
+#
+#   Unhandled exception 0xc06d007e in thread ... (ERROR_MOD_NOT_FOUND)
+#
+# So stage it here, idempotently, and only ask for native once a copy is actually in place.
+stage_one() {
+    dir="$WINEPREFIX/drive_c/windows/$1"
+    payload="$winex87_home/dxvk/$2/d3d9.dll"
+    [ -d "$dir" ] && [ -f "$payload" ] || return 0
+    target="$dir/d3d9.dll"
+    if [ -f "$target" ] &&
+       [ "$(stat -f %z "$target" 2>/dev/null)" = "$(stat -f %z "$payload" 2>/dev/null)" ]; then
+        return 0
+    fi
+    # Keep the builtin once, so the override can be undone by restoring this file.
+    [ -f "$target.winebackup" ] || cp -p "$target" "$target.winebackup" 2>/dev/null || true
+    if cp -p "$payload" "$target" 2>/dev/null; then
+        echo "winex87: staged DXVK ($2) into $1" >&2
+        return 0
+    fi
+    return 1
+}
+
+stage_dxvk() {
+    [ -n "${WINEPREFIX:-}" ] || return 0
+    [ -d "$WINEPREFIX/drive_c/windows" ] || return 0
+    failed=0
+    stage_one syswow64 x32 || failed=1
+    stage_one system32 x64 || failed=1
+    return "$failed"
+}
+
+if stage_dxvk && [ -f "$WINEPREFIX/drive_c/windows/syswow64/d3d9.dll" ]; then
+    export WINEDLLOVERRIDES="d3d9=n${WINEDLLOVERRIDES:+;$WINEDLLOVERRIDES}"
+fi
+
+# --- virtual desktop ------------------------------------------------------------------
+# Games from this era call ChangeDisplaySettings and abort with
+# "Cannot find 1680x1050x32 video mode" unless wine provides a desktop. Set it in the prefix
+# registry rather than with `explorer /desktop=...`, because explorer would put the game in a
+# separate process that ROSETTA_X87_PATH does not wrap.
+setup_virtual_desktop() {
+    [ -n "${WINEPREFIX:-}" ] || return 0
+    [ -f "$WINEPREFIX/user.reg" ] || return 0
+    marker="$WINEPREFIX/../winex87-vdesktop-applied"
+    [ -f "$marker" ] && return 0
+    if ! grep -q 'Desktop.*"Default"' "$WINEPREFIX/user.reg" 2>/dev/null; then
+        "$wine" reg add 'HKCU\Software\Wine\Explorer' /v Desktop /t REG_SZ /d Default /f \
+            >/dev/null 2>&1 || true
+        "$wine" reg add 'HKCU\Software\Wine\Explorer\Desktops' /v Default /t REG_SZ \
+            /d "${WINEX87_DESKTOP:-1680x1050}" /f >/dev/null 2>&1 || true
+    fi
+    : > "$marker" 2>/dev/null || true
+}
+setup_virtual_desktop
+
+# Repair verb: prepare an existing prefix (stage DXVK, set the virtual desktop) and exit.
+# install.sh uses this for the shared prefix, and it is the manual repair path documented in
+# docs/TROUBLESHOOTING.md:
+#
+#   WINEPREFIX=/path/to/pfx "<tool>/run" setup
+case "$verb" in
+    setup)
+        echo "winex87: prefix prepared at ${WINEPREFIX:-<none>}" >&2
+        exit 0
+        ;;
+esac
+
+export ROSETTA_X87_PATH="$loader"
+export WINE_DISABLE_NX_COMPAT=1
+export WINEDEBUG="${WINEDEBUG:--all}"
+
+# MoltenVK ships inside this wine tree, so there is no Vulkan ICD to install. These two keep
+# DXVK's queue submission predictable and are what the reference guide used.
+export MVK_CONFIG_SYNCHRONOUS_QUEUE_SUBMITS="${MVK_CONFIG_SYNCHRONOUS_QUEUE_SUBMITS:-1}"
+
+# Games load assets and config relative to their own directory.
+if [ -n "${STEAM_COMPAT_INSTALL_PATH:-}" ] && [ -d "$STEAM_COMPAT_INSTALL_PATH" ]; then
+    cd "$STEAM_COMPAT_INSTALL_PATH"
+fi
+
+exec "$wine" "$@"
