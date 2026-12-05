@@ -175,6 +175,11 @@ present rate.
   update that changes Rosetta may need a matching `rosettax87_jit` release.
 - **Measured on one machine** (M1, 8 GB, macOS 27.2.1). Absolute numbers elsewhere will
   differ; the ratios are the meaningful part.
+- **Steam-DRM (CEG) titles will not start.** Games whose `.exe` is CEG-wrapped need a
+  Windows Steam client to decrypt them, which this tool does not stage. They fail with
+  `Application load error 5:0000065434`. Verified with GTA: Vice City (appid 12110).
+  DRM-free builds of the same games work. See
+  [TROUBLESHOOTING](docs/TROUBLESHOOTING.md#steam-drm-ceg-games-do-not-start).
 
 ## More
 

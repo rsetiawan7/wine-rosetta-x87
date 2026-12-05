@@ -148,6 +148,43 @@ Check these in order:
 4. **`WINEDEBUG=err+all`** in launch options, then read the log. Look for `DXVK` version
    lines: `info: DXVK: v1.10.3-...` means DXVK loaded.
 
+## Steam-DRM (CEG) games do not start
+
+Symptom, in a dialog titled **Steam Error**:
+
+```
+Application load error 5:0000065434
+```
+
+This is **not** a Wine or x87 problem. The game's `.exe` is wrapped in Steam's CEG DRM:
+encrypted, and decrypted at runtime only by a running Windows Steam client. A tell-tale is
+that `objdump -h gta-vc.exe` cannot even parse the file, and the executable is much smaller
+than a retail build.
+
+Confirmed on: **Grand Theft Auto: Vice City** (appid 12110), Steam build, `gta-vc.exe`
+3.6 MB. It fails the same way whether launched directly, with Steam's bridge DLLs staged by
+hand, or through `steam://rungameid/12110`.
+
+CrossOver's tools work around this by staging a Windows Steam client bridge
+(`steamclient.dll`, `lsteamclient.dll`, `tier0_s64.dll`, `vstdlib_s64.dll`) into the prefix
+and routing through the native client. This tool does not do that: it deliberately keeps the
+launch path to wine plus the x87 JIT.
+
+Options, in order of practicality:
+
+1. **Use a DRM-free build of the game.** Retail/disc or GOG copies of these titles are not
+   CEG-wrapped, so they start under this tool directly. This is the usual answer for the
+   GTA III-era games.
+2. **Use CrossOver or Steam's own CrossOver-based tools for that title.** They have the
+   bridge. You lose the x87 JIT, so expect the slow path this project exists to avoid.
+3. **Patch the DRM out.** Out of scope here, and legally delicate.
+
+Games that are *not* CEG-wrapped are unaffected. GTA: San Andreas from a retail install was
+verified working at 57-60 FPS; it has no Steam DRM.
+
+To check a title before installing this: if the `.exe` is a normal PE that `objdump -h` can
+list sections for, it is not CEG-wrapped.
+
 ## Reverting DXVK for one game
 
 The tool keeps Wine's original DLL:
